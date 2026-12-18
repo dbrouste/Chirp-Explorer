@@ -1,0 +1,12 @@
+wav,chirp_id,duration_ms,f_start_khz,f_end_khz,harmonic_order,confidence_score
+A.wav,1,3.2,68,41,1,95
+A.wav,2,3.5,66,42,1,91
+A.wav,3,2.1,49,38,1,32
+A.wav,4,3.4,67,40,1,90
+A.wav,5,3.1,64,39,1,87
+B.wav,1,4.3,55,32,1,80
+B.wav,2,4.6,57,34,1,84
+B.wav,3,4.4,56,33,1,79
+B.wav,4,4.2,54,31,1,89
+B.wav,5,4.5,58,35,1,92
+B.wav,6,3.7,116,70,2,

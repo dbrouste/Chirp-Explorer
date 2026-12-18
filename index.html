@@ -1,0 +1,673 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chirps – Explorateur avancé PCA / UMAP / t-SNE</title>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tsne-js@1.0.3/build/tsne.min.js"></script>
+<script type="module">
+import { PCA } from "https://cdn.jsdelivr.net/npm/ml-pca@4.1.1/+esm";
+import { UMAP } from "https://cdn.jsdelivr.net/npm/umap-js@1.4.0/+esm";
+window.MLPCA=PCA; window.UMAPClass=UMAP;
+</script>
+<style>
+body{font-family:Arial,sans-serif;margin:18px;line-height:1.35}h1{margin-bottom:6px}h2{margin:0 0 8px}.panel,.plotbox{border:1px solid #ddd;border-radius:10px;padding:14px;margin-bottom:14px}.plotbox{border-color:#eee}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}label{display:block;font-weight:600;margin-bottom:5px}input,select{width:100%;box-sizing:border-box;padding:7px}input[type=checkbox]{width:auto}.row{display:flex;align-items:center;gap:8px}.small{font-size:.9rem;color:#555}.metric{font-weight:600}.plot{width:100%;height:620px}.plot2d{width:100%;height:520px}button{padding:7px 10px;cursor:pointer}.varlist{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:4px 12px;max-height:330px;overflow:auto;border:1px solid #eee;padding:10px;border-radius:8px}.varitem{display:flex;gap:7px;align-items:center}.varitem input{width:auto}.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{border-bottom:1px solid #eee;padding:6px;text-align:right}th:first-child,td:first-child{text-align:left}.statusline{white-space:pre-line}.note{background:#f7f7f7;border-radius:8px;padding:10px;margin:8px 0}.warn{font-weight:600}.plothead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.plotcontrols{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.plotcontrols select,.plotcontrols input{width:auto;min-width:160px}.hidden{display:none}.badge{display:inline-block;padding:2px 7px;border-radius:999px;background:#eee;font-size:.85rem}.selectionPanel{margin-top:12px}.selectionTable{max-height:380px;overflow:auto;border:1px solid #eee;border-radius:8px}.muted{color:#666}.progress{font-weight:600;margin-top:6px}.danger{color:#8b0000}.progressBox{margin-top:8px}.progressTrack{height:12px;background:#eee;border-radius:999px;overflow:hidden}.progressFill{height:100%;width:0%;background:#4f46e5;transition:width .12s linear}.progressText{font-size:.9rem;color:#555;margin-top:5px;min-height:1.2em}.progressFill.indeterminate{width:35%;animation:progressSlide 1.1s ease-in-out infinite}@keyframes progressSlide{0%{margin-left:-35%}50%{margin-left:65%}100%{margin-left:100%}}
+#harmonicFilter{margin:12px 0 0;border:0;border-top:1px solid #eee;padding:8px 0 0}
+#harmonicFilter legend{font-weight:600;padding-right:10px}
+#harmonicOptions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
+#harmonicOptions label{font-weight:normal;margin:0;cursor:pointer}
+#allHarmonics[aria-pressed=true]{background:#e9e9ff;border:1px solid #7774c8;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>Explorateur avancé des chirps</h1>
+<p class="small">Le CSV reste local. Après chargement, la visualisation directe affiche immédiatement l’ensemble des chirps. PCA, UMAP et t-SNE ne sont calculés que lorsque tu cliques sur leur bouton.</p>
+
+<div class="panel">
+<label for="fileInput">1. Charger un ou plusieurs CSV</label><input id="fileInput" type="file" multiple accept=".csv,text/csv">
+<div class="small">Sélectionnez plusieurs fichiers avec Ctrl ou Cmd. Chaque sélection remplace les données précédentes.</div>
+<div id="status" class="statusline" style="margin-top:10px">Aucun fichier chargé.</div>
+<fieldset id="harmonicFilter" hidden>
+  <legend>Filtrer par harmonique</legend>
+  <div class="toolbar">
+    <button type="button" id="allHarmonics" aria-pressed="true">Toutes</button>
+    <div id="harmonicOptions"></div>
+  </div>
+  <div class="small">Coche un ou plusieurs rangs pour filtrer les graphiques et les analyses. Le lasso reste actif sur les chirps retenus.</div>
+</fieldset>
+<div id="confidenceFilter" hidden>
+  <div class="toolbar">
+    <label for="minConfidence">Confiance minimale (0–100)</label>
+    <input id="minConfidence" type="number" min="0" max="100" step="any" placeholder="Aucun seuil" style="width:120px">
+    <button type="button" id="clearConfidence">Effacer le seuil</button>
+  </div>
+  <div class="small">Avec un seuil, seuls les chirps dont le score atteint ou dépasse cette valeur sont retenus. Les scores absents sont exclus.</div>
+</div>
+  <div id="harmonicStats" class="metric" aria-live="polite"></div>
+</div>
+
+
+<div class="panel">
+<h2>2. Visualisation directe</h2>
+<div class="small" style="margin-bottom:10px">Affiche les colonnes du CSV après filtrage par harmonique et par confiance, avant la sélection au lasso.</div>
+<div class="grid">
+<div><label for="rawX">Axe X</label><select id="rawX"></select></div>
+<div><label for="rawY">Axe Y</label><select id="rawY"></select></div>
+<div><label for="rawZ">Axe Z</label><select id="rawZ"></select></div>
+<div><label for="rawColor">Couleur</label><select id="rawColor"></select></div>
+<div><label for="rawSize">Taille</label><select id="rawSize"></select></div>
+</div>
+<div class="grid" style="margin-top:10px">
+<div><div class="row"><input id="rawOutlierEnabled" type="checkbox"><label for="rawOutlierEnabled" style="margin:0">Masquer les points isolés</label></div></div>
+<div><label for="rawK">Voisins k</label><input id="rawK" type="number" min="2" max="30" value="5"></div>
+<div><label for="rawOutlierPct">% le plus isolé à masquer</label><input id="rawOutlierPct" type="range" min="0" max="20" step="0.5" value="2"><div id="rawOutlierPctValue" class="metric">2.0 %</div></div>
+<div><div id="rawStats" class="metric">Aucun graphe.</div></div>
+</div>
+<div id="rawPlot" class="plot"></div>
+</div>
+
+<div class="panel">
+<h2>3. Variables utilisées dans les analyses</h2>
+<div class="toolbar">
+<button data-preset="recommended">Recommandé</button><button data-preset="frequency">Fréquences</button><button data-preset="shape">Forme</button><button data-preset="energy">Énergie</button><button data-preset="all">Toutes</button><button data-preset="none">Aucune</button>
+</div>
+<div class="small" style="margin-bottom:8px">Les variables cochées sont standardisées avant analyse. Les variables de couleur restent indépendantes et n'ont pas besoin d'être cochées.</div>
+<div id="variableList" class="varlist"></div><div style="margin-top:8px"><span id="selectedCount" class="metric">0 variable sélectionnée</span></div>
+</div>
+
+<div class="panel">
+<h2>4. Paramètres</h2>
+<div class="grid">
+<div><label>UMAP n_neighbors</label><input id="umapNeighbors" type="number" min="2" max="100" value="15"></div>
+<div><label>UMAP min_dist</label><input id="umapMinDist" type="number" min="0" max="0.99" step="0.05" value="0.10"></div>
+<div><label>UMAP distance</label><select id="umapMetric"><option value="euclidean">Euclidienne</option><option value="manhattan">Manhattan (L1)</option><option value="cosine">Cosinus</option></select></div>
+<div><label>t-SNE perplexity</label><input id="tsnePerplexity" type="number" min="5" max="100" value="30"></div>
+<div><div class="row"><input id="pcaBeforeUmap" type="checkbox" checked><label for="pcaBeforeUmap" style="margin:0">PCA → UMAP</label></div><div class="small">Réduit bruit/redondance avant UMAP.</div></div>
+<div><label>Composantes PCA → UMAP</label><input id="pcaUmapComponents" type="number" min="2" max="50" value="12"></div>
+</div>
+</div>
+
+<div class="panel">
+<h2>5. Filtre des points isolés</h2>
+<div class="grid">
+<div><div class="row"><input id="outlierEnabled" type="checkbox"><label for="outlierEnabled" style="margin:0">Masquer les points trop isolés</label></div><div class="small">Calculé séparément dans chaque projection.</div></div>
+<div><label>Voisins k</label><input id="kNeighbors" type="number" min="2" max="30" value="5"></div>
+<div><label>% le plus isolé à masquer</label><input id="outlierPercent" type="range" min="0" max="20" step="0.5" value="2"><div id="outlierPercentValue" class="metric">2.0 %</div></div>
+<div id="filterStats" class="metric">Filtre inactif.</div>
+</div>
+</div>
+
+<div class="panel">
+<h2>6. Filtre manuel des points utilisés par PCA / UMAP / t-SNE</h2>
+<div class="small" style="margin-bottom:10px">
+Choisis deux variables, puis utilise le lasso sur le graphe 2D. La sélection peut ensuite devenir le jeu de données commun utilisé par PCA, UMAP et t-SNE. Les limites de lignes propres à chaque analyse restent appliquées après ce filtre.
+</div>
+<div class="grid">
+  <div><label for="analysisFilterX">Axe X</label><select id="analysisFilterX"></select></div>
+  <div><label for="analysisFilterY">Axe Y</label><select id="analysisFilterY"></select></div>
+  <div>
+    <label for="analysisFilterColor">Couleur</label>
+    <select id="analysisFilterColor"></select>
+  </div>
+  <div>
+    <label>Jeu de données actif</label>
+    <div id="analysisFilterStats" class="metric">Toutes les lignes seront utilisées.</div>
+  </div>
+</div>
+<div class="toolbar" style="margin-top:10px">
+  <button id="applyAnalysisSelection" type="button" disabled>Utiliser la sélection</button>
+  <button id="invertAnalysisSelection" type="button" disabled>Inverser la sélection</button>
+  <button id="clearAnalysisSelection" type="button">Effacer le filtre lasso</button>
+</div>
+<div id="analysisFilterPlot" class="plot2d"></div>
+<div id="analysisSelectionInfo" class="small">Aucune sélection lasso.</div>
+</div>
+
+<div class="panel">
+<h2>7. Couleurs</h2>
+<div class="small">Chaque graphe a son propre choix de couleur. Pour une variable numérique, l'option « couleur robuste 2–98 % » empêche quelques valeurs extrêmes d'écraser toute la palette.</div>
+</div>
+
+<div class="plotbox">
+<div class="plothead"><div><h2>PCA 3D</h2><div id="pcaInfo" class="small">Non calculée.</div></div><div class="plotcontrols"><label style="margin:0">Lignes PCA</label><input id="maxRowsPCA" type="number" min="100" step="100" value="10000" style="width:110px;min-width:110px"><label style="margin:0">Couleur</label><select id="colorPCA"></select><label class="row" style="font-weight:normal"><input id="robustPCA" type="checkbox" checked> robuste 2–98 %</label><button id="calcPCA">Calculer PCA</button><button id="stopPCA" disabled>Stop</button></div></div>
+<div id="pcaProgress" class="progressBox"><div class="progressTrack"><div id="pcaProgressBar" class="progressFill"></div></div><div id="pcaProgressText" class="progressText"></div></div><div id="pcaPlot" class="plot"></div>
+<div class="note"><b>Interprétation PCA :</b> les axes sont des combinaisons linéaires des variables sélectionnées. Les tableaux ci-dessous montrent les coefficients (loadings) et les variables qui contribuent le plus.</div>
+<div id="pcaLoadings"></div>
+</div>
+
+<div class="plotbox">
+<div class="plothead"><div><h2>UMAP 3D</h2><div id="umapInfo" class="small">Non calculé.</div></div><div class="plotcontrols"><label style="margin:0">Lignes UMAP</label><input id="maxRowsUMAP" type="number" min="100" step="100" value="5000" style="width:110px;min-width:110px"><label style="margin:0">Couleur</label><select id="colorUMAP"></select><label class="row" style="font-weight:normal"><input id="robustUMAP" type="checkbox" checked> robuste 2–98 %</label><button id="calcUMAP">Calculer UMAP</button><button id="stopUMAP" disabled>Stop</button></div></div>
+<div id="umapProgress" class="progressBox"><div class="progressTrack"><div id="umapProgressBar" class="progressFill"></div></div><div id="umapProgressText" class="progressText"></div></div><div id="umapPlot" class="plot"></div>
+<div class="note"><b>UMAP :</b> les axes UMAP1/2/3 n'ont pas de signification physique directe. Les voisinages et les structures locales sont plus importants que l'orientation absolue.</div>
+<div id="umapCorrelations"></div>
+
+<h2 style="margin-top:18px">Exploration d'un groupe UMAP</h2>
+<div class="small">Le graphe 2D UMAP1 × UMAP2 ci-dessous accepte le lasso. Sélectionne une branche ou un petit groupe : la page compare alors les médianes des variables du groupe avec le reste.</div>
+<div id="umap2dPlot" class="plot2d"></div>
+<div id="selectionSummary" class="selectionPanel"><span class="muted">Aucune sélection.</span></div>
+
+<h2 style="margin-top:18px">Clustering de densité UMAP</h2>
+<div class="grid">
+<div><label>Rayon DBSCAN (eps)</label><input id="dbscanEps" type="number" min="0.01" step="0.05" value="0.35"></div>
+<div><label>Minimum de points</label><input id="dbscanMinPts" type="number" min="2" max="100" value="10"></div>
+<div style="display:flex;align-items:end"><button id="runDBSCAN">Calculer clusters UMAP</button></div>
+<div id="clusterInfo" class="metric">Pas de clustering.</div>
+</div>
+<div class="small">DBSCAN est utilisé ici comme premier clustering de densité interactif. Les points non assignés sont marqués comme bruit (-1).</div>
+</div>
+
+<div class="plotbox">
+<div class="plothead"><div><h2>t-SNE 3D</h2><div id="tsneInfo" class="small">Non calculé.</div></div><div class="plotcontrols"><label style="margin:0">Lignes t-SNE</label><input id="maxRowsTSNE" type="number" min="100" step="100" value="500" style="width:110px;min-width:110px"><label style="margin:0">Couleur</label><select id="colorTSNE"></select><label class="row" style="font-weight:normal"><input id="robustTSNE" type="checkbox" checked> robuste 2–98 %</label><button id="calcTSNE">Calculer t-SNE</button><button id="stopTSNE" disabled>Stop</button></div></div>
+<div id="tsneProgress" class="progressBox"><div class="progressTrack"><div id="tsneProgressBar" class="progressFill"></div></div><div id="tsneProgressText" class="progressText"></div></div><div id="tsnePlot" class="plot"></div>
+<div class="note"><b>t-SNE :</b> interprète surtout les voisinages locaux. Les axes et les distances entre groupes éloignés n'ont pas de signification directe.</div>
+</div>
+
+<script type="text/plain" id="embeddedChirpCsv"><!-- EMBEDDED_CHIRP_CSV --></script>
+
+<script>
+let rows=[],numericCols=[],categoricalCols=[];
+let filteredIndices=[]; // Indices dans le CSV, conservés aussi pour le lasso.
+let projections={pca:null,umap:null,tsne:null};
+let pcaMeta=null,umapMeta=null,tsneMeta=null,umapClusters=null;
+let cancelCalc={pca:false,umap:false,tsne:false};
+let activeTSNEWorker=null,activeTSNEWorkerUrl=null;
+let analysisSelection=null; // null = toutes les lignes, sinon Set des indices originaux
+let pendingAnalysisSelection=new Set();
+const $=id=>document.getElementById(id);
+function setProgress(key,pct,text,indeterminate=false){
+  const bar=$(key+'ProgressBar'),txt=$(key+'ProgressText');
+  if(!bar||!txt)return;
+  bar.classList.toggle('indeterminate',!!indeterminate);
+  if(indeterminate){bar.style.width='35%';bar.style.marginLeft='0'}
+  else{bar.style.marginLeft='0';bar.style.width=Math.max(0,Math.min(100,pct||0))+'%'}
+  txt.textContent=text||'';
+}
+function resetProgress(key){setProgress(key,0,'');}
+function nextFrame(){return new Promise(r=>requestAnimationFrame(()=>r()));}
+function n(v){if(v===null||v===undefined||v==='')return null;const x=Number(String(v).replace(',','.'));return Number.isFinite(x)?x:null}
+const speciesPalette=['#0072b2','#d55e00','#009e73','#cc79a7','#e69f00','#56b4e9'];
+const speciesLabel=row=>String(row.species??'').trim();
+const speciesName=label=>label||'Espèce non renseignée';
+const speciesColor=label=>{
+  if(!label)return '#888888';
+  const index=speciesLabels.indexOf(label);
+  return index<speciesPalette.length?speciesPalette[index]:`hsl(${Math.round(index*137.508)%360},65%,40%)`;
+};
+let speciesLabels=[];
+function speciesGroups(items,getRow){
+  return groupByCategory(items,item=>speciesLabel(getRow(item)));
+}
+function groupByCategory(items,getLabel){
+  const groups=new Map();
+  for(const item of items){
+    const label=getLabel(item);
+    if(!groups.has(label))groups.set(label,[]);
+    groups.get(label).push(item);
+  }
+  return [...groups.entries()];
+}
+function detect(data,cols){speciesLabels=[...new Set(data.map(speciesLabel).filter(Boolean))].sort();numericCols=[];categoricalCols=[];for(const c of cols){if(c==='species'){if(speciesLabels.length)categoricalCols.push(c);continue;}let valid=0,nums=0;const vals=new Set();const limit=data.length;for(let i=0;i<limit;i++){const v=data[i][c];if(v!==null&&v!==undefined&&String(v).trim()!==''){valid++;if(n(v)!==null)nums++;if(vals.size<=100)vals.add(String(v))}}if(valid>0&&nums/valid>=.95&&(vals.size>1||data.length<3))numericCols.push(c);else if(vals.size>1&&vals.size<=100)categoricalCols.push(c)}}
+
+function harmonicOrder(row){
+  const rank=n(String(row.harmonic_order??'').trim().replace(/^H/i,''));
+  return Number.isSafeInteger(rank)&&rank>0?rank:0;
+}
+function initFilters(){
+  $('minConfidence').value='';
+  $('confidenceFilter').hidden=!rows.length||!rows.some(r=>Object.hasOwn(r,'confidence_score'));
+  const options=$('harmonicOptions');
+  options.replaceChildren();
+  const counts=new Map();
+  for(const row of rows){
+    const rank=harmonicOrder(row);
+    counts.set(rank,(counts.get(rank)||0)+1);
+  }
+  $('harmonicFilter').hidden=counts.size===0||!rows.some(r=>Object.hasOwn(r,'harmonic_order'));
+  for(const rank of [...counts.keys()].sort((a,b)=>(a||Infinity)-(b||Infinity))){
+    const label=document.createElement('label'),box=document.createElement('input');
+    box.type='checkbox';
+    box.value=rank;
+    const name=rank===0?'Rang inconnu':rank===1?'H1 (fondamentale)':'H'+rank;
+    label.append(box,' '+name+' ('+counts.get(rank).toLocaleString('fr-FR')+')');
+    options.append(label);
+  }
+  updateFilteredIndices();
+}
+function updateFilteredIndices(){
+  const selected=new Set([...$('harmonicOptions').querySelectorAll('input:checked')].map(box=>Number(box.value)));
+  const minimum=n($('minConfidence').value);
+  filteredIndices=[];
+  rows.forEach((row,index)=>{
+    if(selected.size&&!selected.has(harmonicOrder(row)))return;
+    if(minimum!==null){
+      const score=n(String(row.confidence_score??'').trim());
+      if(score===null||score<minimum||score>100)return;
+    }
+    filteredIndices.push(index);
+  });
+  $('allHarmonics').setAttribute('aria-pressed',String(!selected.size));
+  $('harmonicStats').textContent=`${filteredIndices.length.toLocaleString('fr-FR')} / ${rows.length.toLocaleString('fr-FR')} chirps retenus`;
+}
+function changeFilters(){
+  updateFilteredIndices();
+  resetPendingSelection();
+  invalidateAnalysesAfterFilterChange();
+  renderRaw3D();
+  renderAnalysisFilter2D();
+}
+$('minConfidence').addEventListener('change',event=>{
+  const input=event.target;
+  if(input.value!=='')input.value=Math.max(0,Math.min(100,input.valueAsNumber));
+  changeFilters();
+});
+$('clearConfidence').addEventListener('click',()=>{
+  $('minConfidence').value='';
+  changeFilters();
+});
+$('harmonicOptions').addEventListener('change',changeFilters);
+$('allHarmonics').addEventListener('click',()=>{
+  if($('allHarmonics').getAttribute('aria-pressed')==='true')return;
+  for(const box of $('harmonicOptions').querySelectorAll('input'))box.checked=false;
+  changeFilters();
+});
+function analysisIndices(){
+  return analysisSelection?filteredIndices.filter(i=>analysisSelection.has(i)):filteredIndices;
+}
+function fillAnalysisFilterSelects(){
+  if(!numericCols.length)return;
+  const xd=numericCols.includes('Frequency_max_amplitude')?'Frequency_max_amplitude':numericCols[0];
+  const yd=numericCols.includes('Characteristic_frequency')?'Characteristic_frequency':numericCols[Math.min(1,numericCols.length-1)];
+  fillRawSelect('analysisFilterX',numericCols,xd);
+  fillRawSelect('analysisFilterY',numericCols,yd);
+  fillRawSelect('analysisFilterColor',[...numericCols,...categoricalCols.filter(c=>c==='species')],categoricalCols.includes('species')?'species':numericCols.includes('Characteristic_frequency')?'Characteristic_frequency':'__none__',true);
+}
+function renderAnalysisFilter2D(){
+  if(!rows.length||!$('analysisFilterX').value||!$('analysisFilterY').value)return;
+  const x=$('analysisFilterX').value,y=$('analysisFilterY').value,c=$('analysisFilterColor').value;
+  const valid=filteredIndices.map(index=>({row:rows[index],index,x:n(rows[index][x]),y:n(rows[index][y])})).filter(o=>o.x!==null&&o.y!==null);
+  const numericColor=c!=='__none__'&&numericCols.includes(c);
+  const allCv=numericColor?valid.map(o=>n(o.row[c])):[];
+  const lo=numericColor?quantile(allCv,.02):null,hi=numericColor?quantile(allCv,.98):null;
+  function markerFor(arr,opacity,showScale){
+    const m={size:6,opacity};
+    if(numericColor){
+      m.color=arr.map(o=>n(o.row[c]));m.colorscale='Viridis';m.showscale=showScale;m.colorbar={title:c};
+      if(lo!==null&&hi!==null&&lo<hi){m.cmin=lo;m.cmax=hi}
+    }
+    return m;
+  }
+  // Si un filtre est déjà actif, les points hors filtre restent visibles en arrière-plan.
+  const activeSet=analysisSelection;
+  const base=activeSet?valid.filter(o=>!activeSet.has(o.index)):valid;
+  const active=activeSet?valid.filter(o=>activeSet.has(o.index)):[];
+  const traces=[];
+  function addTraces(items,name,opacity,showScale,background){
+    const groups=c==='species'?speciesGroups(items,o=>o.row):[['',items]];
+    for(const [label,group] of groups){
+      if(!group.length)continue;
+      const marker=markerFor(group,opacity,showScale);
+      if(c==='species')marker.color=speciesColor(label);
+      traces.push({
+        type:'scattergl',mode:'markers',
+        name:c==='species'?speciesName(label):name,
+        legendgroup:c==='species'?'species:'+label:undefined,
+        showlegend:c!=='species'||!background||!active.some(o=>speciesLabel(o.row)===label),
+        x:group.map(o=>o.x),y:group.map(o=>o.y),customdata:group.map(o=>o.index),
+        text:group.map(o=>o.row.filename||o.row.wav||`chirp ${o.index+1}`),
+        hovertemplate:`%{text}<br>${x}=%{x}<br>${y}=%{y}<extra></extra>`,
+        marker
+      });
+    }
+  }
+  addTraces(base,activeSet?'Hors filtre':'Toutes les lignes',activeSet?.18:.72,!activeSet,!!activeSet);
+  addTraces(active,'Utilisés par les analyses',.82,true,false);
+  Plotly.react('analysisFilterPlot',traces,{dragmode:'lasso',xaxis:{title:x},yaxis:{title:y},margin:{l:60,r:25,t:25,b:55},legend:{orientation:'h'}},{responsive:true,displaylogo:false});
+  $('analysisFilterStats').textContent=`${analysisIndices().length.toLocaleString('fr-FR')} / ${filteredIndices.length.toLocaleString('fr-FR')} lignes utilisées`;
+  const el=$('analysisFilterPlot');
+  el.removeAllListeners?.('plotly_selected');
+  el.on('plotly_selected',ev=>{
+    pendingAnalysisSelection=new Set((ev?.points||[]).map(p=>Number(p.customdata)).filter(Number.isFinite));
+    const nsel=pendingAnalysisSelection.size;
+    $('applyAnalysisSelection').disabled=nsel===0;
+    $('invertAnalysisSelection').disabled=nsel===0;
+    $('analysisSelectionInfo').textContent=nsel?`${nsel.toLocaleString('fr-FR')} points sélectionnés au lasso. Clique sur « Utiliser la sélection » pour les appliquer à PCA / UMAP / t-SNE.`:'Aucune sélection lasso.';
+  });
+  el.removeAllListeners?.('plotly_deselect');
+  el.on('plotly_deselect',resetPendingSelection);
+}
+function resetPendingSelection(){
+  pendingAnalysisSelection.clear();
+  $('applyAnalysisSelection').disabled=true;$('invertAnalysisSelection').disabled=true;
+  $('analysisSelectionInfo').textContent=analysisSelection?'Filtre lasso actif sur les rangs retenus.':'Aucune sélection lasso.';
+}
+const projectionRenders=new Map();
+function drawProjection(id,...args){
+  $(id).hidden=false;
+  projectionRenders.set(id,Plotly.react(id,...args));
+}
+function invalidateAnalysesAfterFilterChange(){
+  for(const key of ['pca','umap','tsne'])cancelCalc[key]=true;
+  activeTSNEWorker?.terminate();
+  $('clusterInfo').textContent='Pas de clustering.';
+  projections={pca:null,umap:null,tsne:null};pcaMeta=umapMeta=tsneMeta=null;umapClusters=null;
+  $('pcaInfo').textContent='Non calculée — filtre modifié.';$('umapInfo').textContent='Non calculé — filtre modifié.';$('tsneInfo').textContent='Non calculé — filtre modifié.';
+  // Plotly utilise encore les écouteurs du graphe jusqu'à la fin du rendu.
+  for(const [id,render] of projectionRenders){
+    const plot=$(id);
+    plot.hidden=true;
+    const purge=()=>{if(plot.hidden)Plotly.purge(plot)};
+    render.then(purge,purge);
+  }
+  projectionRenders.clear();
+  $('pcaLoadings').innerHTML='';$('umapCorrelations').innerHTML='';$('selectionSummary').innerHTML='<span class="muted">Aucune sélection.</span>';
+  resetProgress('pca');resetProgress('umap');resetProgress('tsne');
+}
+function applyPendingAnalysisSelection(invert=false){
+  if(!pendingAnalysisSelection.size)return;
+  if(invert){
+    analysisSelection=new Set(filteredIndices.filter(i=>!pendingAnalysisSelection.has(i)));
+  }else analysisSelection=new Set(pendingAnalysisSelection);
+  resetPendingSelection();
+  $('analysisSelectionInfo').textContent=`Filtre appliqué : ${analysisSelection.size.toLocaleString('fr-FR')} lignes seront disponibles pour PCA / UMAP / t-SNE.`;
+  invalidateAnalysesAfterFilterChange();renderAnalysisFilter2D();
+}
+function clearAnalysisSelection(){
+  analysisSelection=null;
+  resetPendingSelection();
+  invalidateAnalysesAfterFilterChange();renderAnalysisFilter2D();
+}
+
+function fillColorSelects(){for(const id of ['colorPCA','colorUMAP','colorTSNE']){const s=$(id);s.innerHTML='';const opts=['__none__','__cluster__',...numericCols,...categoricalCols];for(const c of opts){if(c==='__cluster__'&&id!=='colorUMAP')continue;const o=document.createElement('option');o.value=c;o.textContent=c==='__none__'?'(aucune)':c==='__cluster__'?'Cluster UMAP':c==='species'?'Espèce':c;if(c==='Characteristic_frequency')o.selected=true;s.appendChild(o)}}}
+const presets={
+recommended:['Duration','Maximum_frequency','Minimum_frequency','Frequency_max_amplitude','Characteristic_frequency','Bandwith','Time_to_maximum','Upper_slope','Knee_Slope','Body_slope','Tail_slope','Percent_75_amplitude','Percent_50_amplitude','Percent_25_amplitude','THD'],
+frequency:['Maximum_frequency','Minimum_frequency','Start_frequency','End_frequency','Bandwith','Frequency_max_amplitude','Upper_knee_frequency','Lower_knee_frequency','Characteristic_frequency','F_center'],
+shape:['Duration','Time_to_maximum','Time_to_lower_knee_percent','Slope','Upper_slope','Knee_Slope','Body_slope','Tail_slope','Upper_central_difference','Knee_central_difference','Body_central_difference','Tail_central_difference','Maximum_central_difference','Upper_length','Knee_length','Body_length','Tail_length'],
+energy:['Level_dB','Level','Percent_75_amplitude','Percent_50_amplitude','Percent_25_amplitude','THD','Q1','Q2','Q3','Q4','Percent_80_amplitude_bandwith','Percent_50_amplitude_bandwith','Percent_30_amplitude_bandwith']};
+function buildVariableList(){const box=$('variableList');box.innerHTML='';for(const c of numericCols){const d=document.createElement('label');d.className='varitem';const cb=document.createElement('input');cb.type='checkbox';cb.value=c;cb.checked=presets.recommended.includes(c);cb.addEventListener('change',updateCount);d.appendChild(cb);d.appendChild(document.createTextNode(c));box.appendChild(d)}updateCount()}
+function updateCount(){$('selectedCount').textContent=`${selectedVars().length} variables sélectionnées`}
+function selectedVars(){return [...document.querySelectorAll('#variableList input:checked')].map(x=>x.value)}
+document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{const p=b.dataset.preset;document.querySelectorAll('#variableList input').forEach(cb=>{cb.checked=p==='all'?true:p==='none'?false:(presets[p]||[]).includes(cb.value)});updateCount()}));
+function median(a){const x=a.filter(v=>v!==null&&Number.isFinite(v)).sort((a,b)=>a-b);if(!x.length)return 0;const m=Math.floor(x.length/2);return x.length%2?x[m]:(x[m-1]+x[m])/2}
+function quantile(a,q){const x=a.filter(v=>v!==null&&Number.isFinite(v)).sort((a,b)=>a-b);if(!x.length)return null;const pos=(x.length-1)*q,base=Math.floor(pos),rest=pos-base;return x[base+1]!==undefined?x[base]+rest*(x[base+1]-x[base]):x[base]}
+function prepareMatrix(data,vars){const meds={};vars.forEach(c=>meds[c]=median(data.map(r=>n(r[c]))));let X=data.map(r=>vars.map(c=>n(r[c])??meds[c]));const means=[],sds=[];for(let j=0;j<vars.length;j++){let mean=0;for(let i=0;i<X.length;i++)mean+=X[i][j];mean/=X.length;let ss=0;for(let i=0;i<X.length;i++)ss+=(X[i][j]-mean)**2;const sd=Math.sqrt(ss/Math.max(1,X.length-1))||1;means.push(mean);sds.push(sd);for(let i=0;i<X.length;i++)X[i][j]=(X[i][j]-mean)/sd}return{X,vars,means,sds}}
+function metricFn(name){if(name==='manhattan')return(a,b)=>a.reduce((s,v,i)=>s+Math.abs(v-b[i]),0);if(name==='cosine')return(a,b)=>{let dot=0,na=0,nb=0;for(let i=0;i<a.length;i++){dot+=a[i]*b[i];na+=a[i]*a[i];nb+=b[i]*b[i]}return 1-dot/(Math.sqrt(na*nb)||1)};return(a,b)=>{let s=0;for(let i=0;i<a.length;i++){const d=a[i]-b[i];s+=d*d}return Math.sqrt(s)}}
+function computeIsolation(coords,k){if(coords.length<3)return coords.map(()=>0);const kk=Math.max(1,Math.min(k,coords.length-1)),scores=[];for(let i=0;i<coords.length;i++){const ds=[];for(let j=0;j<coords.length;j++){if(i===j)continue;const dx=coords[i].x-coords[j].x,dy=coords[i].y-coords[j].y,dz=coords[i].z-coords[j].z;ds.push(Math.sqrt(dx*dx+dy*dy+dz*dz))}ds.sort((a,b)=>a-b);scores.push(ds.slice(0,kk).reduce((a,b)=>a+b,0)/kk)}return scores}
+function filteredCoords(coords){if(!$('outlierEnabled').checked||!coords||coords.length<10)return{coords:coords||[],removed:0};const scores=computeIsolation(coords,Number($('kNeighbors').value)||5);const pct=Number($('outlierPercent').value)||0,nRemove=Math.round(coords.length*pct/100);const idx=scores.map((s,i)=>({s,i})).sort((a,b)=>b.s-a.s).slice(0,nRemove);const rm=new Set(idx.map(o=>o.i));return{coords:coords.filter((_,i)=>!rm.has(i)),removed:nRemove}}
+function hover(o,labels,color){const r=o.row;const p=[`chirp: ${o.displayIndex}`,r[csvOrigin],r.filename?`filename: ${r.filename}`:'',`${labels[0]}: ${o.x.toFixed(3)}`,`${labels[1]}: ${o.y.toFixed(3)}`,`${labels[2]}: ${o.z.toFixed(3)}`].filter(Boolean);for(const c of ['confidence_score','Frequency_max_amplitude','Characteristic_frequency','Duration','Bandwith'])if(r[c]!==undefined)p.push(`${c}: ${r[c]}`);if(color&&color!=='__none__'&&color!=='__cluster__')p.push(`${color}: ${r[color]??''}`);return p.join('<br>')}
+function renderProjection(kind){const base=projections[kind];if(!base)return;const F=filteredCoords(base),coords=F.coords;const colorId=kind==='pca'?'colorPCA':kind==='umap'?'colorUMAP':'colorTSNE';const robustId=kind==='pca'?'robustPCA':kind==='umap'?'robustUMAP':'robustTSNE';const color=$(colorId).value;const robust=$(robustId).checked;let labels=kind==='pca'&&pcaMeta?[`PC1 (${(100*pcaMeta.ev[0]).toFixed(1)} %)`,`PC2 (${(100*pcaMeta.ev[1]).toFixed(1)} %)`,`PC3 (${(100*pcaMeta.ev[2]).toFixed(1)} %)`]:kind==='umap'?['UMAP1','UMAP2','UMAP3']:['t-SNE1','t-SNE2','t-SNE3'];let traces=[];
+if(color==='__cluster__'&&kind==='umap'&&umapClusters){const groups={};coords.forEach(o=>{const k=String(umapClusters[o.originalIndex]??-1);(groups[k]||=[]).push(o)});traces=Object.entries(groups).map(([k,a])=>({type:'scatter3d',mode:'markers',name:k==='-1'?'bruit':`cluster ${k}`,x:a.map(o=>o.x),y:a.map(o=>o.y),z:a.map(o=>o.z),text:a.map(o=>hover(o,labels,color)),hovertemplate:'%{text}<extra></extra>',marker:{size:4,opacity:.85}}));}
+else if(color!=='__none__'&&numericCols.includes(color)){const cv=coords.map(o=>n(o.row[color]));const mk={size:4,color:cv,colorscale:'Viridis',showscale:true,opacity:.85,colorbar:{title:color}};if(robust){const lo=quantile(cv,.02),hi=quantile(cv,.98);if(lo!==null&&hi!==null&&lo<hi){mk.cmin=lo;mk.cmax=hi}}traces=[{type:'scatter3d',mode:'markers',x:coords.map(o=>o.x),y:coords.map(o=>o.y),z:coords.map(o=>o.z),text:coords.map(o=>hover(o,labels,color)),hovertemplate:'%{text}<extra></extra>',marker:mk}];}
+else if(color!=='__none__'){const groups=color==='species'?speciesGroups(coords,o=>o.row):groupByCategory(coords,o=>String(o.row[color]??'(vide)'));traces=groups.map(([k,a])=>({type:'scatter3d',mode:'markers',name:color==='species'?speciesName(k):k,x:a.map(o=>o.x),y:a.map(o=>o.y),z:a.map(o=>o.z),text:a.map(o=>hover(o,labels,color)),hovertemplate:'%{text}<extra></extra>',marker:{size:4,opacity:.85,color:color==='species'?speciesColor(k):undefined}}));}
+else traces=[{type:'scatter3d',mode:'markers',x:coords.map(o=>o.x),y:coords.map(o=>o.y),z:coords.map(o=>o.z),text:coords.map(o=>hover(o,labels,color)),hovertemplate:'%{text}<extra></extra>',marker:{size:4,opacity:.85}}];
+drawProjection(kind+'Plot',traces,{scene:{xaxis:{title:labels[0]},yaxis:{title:labels[1]},zaxis:{title:labels[2]}},margin:{l:0,r:0,t:20,b:0},legend:{orientation:'h'}},{responsive:true});const infoId=kind==='pca'?'pcaInfo':kind==='umap'?'umapInfo':'tsneInfo';const count=kind==='pca'?pcaMeta.n:kind==='umap'?umapMeta.n:tsneMeta.n;$(infoId).textContent=`${count.toLocaleString('fr-FR')} lignes utilisées — ${coords.length.toLocaleString('fr-FR')} affichées — ${F.removed} masquées — couleur: ${color==='__none__'?'aucune':color}`;if(kind==='umap')renderUMAP2D()}
+function renderPcaLoadings(pca,vars){const comps=pca.getLoadings().to2DArray();let h='<h3>Loadings PCA</h3><table><thead><tr><th>Variable</th><th>PC1</th><th>PC2</th><th>PC3</th></tr></thead><tbody>';for(let i=0;i<vars.length;i++)h+=`<tr><td>${vars[i]}</td><td>${comps[i][0].toFixed(3)}</td><td>${comps[i][1].toFixed(3)}</td><td>${comps[i][2].toFixed(3)}</td></tr>`;h+='</tbody></table>';for(let pc=0;pc<3;pc++){const top=vars.map((v,i)=>({v,w:comps[i][pc]})).sort((a,b)=>Math.abs(b.w)-Math.abs(a.w)).slice(0,10);h+=`<h3>Top PC${pc+1}</h3><div>${top.map(o=>`${o.v} (${o.w>=0?'+':''}${o.w.toFixed(3)})`).join(' · ')}</div>`}$('pcaLoadings').innerHTML=h}
+function pearson(a,b){const p=[];for(let i=0;i<a.length;i++)if(Number.isFinite(a[i])&&Number.isFinite(b[i]))p.push([a[i],b[i]]);if(p.length<3)return 0;const ma=p.reduce((s,x)=>s+x[0],0)/p.length,mb=p.reduce((s,x)=>s+x[1],0)/p.length;let num=0,da=0,db=0;for(const [x,y] of p){num+=(x-ma)*(y-mb);da+=(x-ma)**2;db+=(y-mb)**2}return num/Math.sqrt(da*db||1)}
+function renderUmapCorr(data,vars){const axes=[data.map(o=>o.x),data.map(o=>o.y),data.map(o=>o.z)];let h='<h3>Corrélations descriptives avec les axes UMAP</h3><div class="small">Aide descriptive uniquement : ce ne sont pas des loadings.</div><table><thead><tr><th>Variable</th><th>UMAP1</th><th>UMAP2</th><th>UMAP3</th><th>max |r|</th></tr></thead><tbody>';const rr=vars.map(v=>{const vals=data.map(o=>n(o.row[v]));const r=axes.map(a=>pearson(vals,a));return{v,r,m:Math.max(...r.map(Math.abs))}}).sort((a,b)=>b.m-a.m).slice(0,20);for(const o of rr)h+=`<tr><td>${o.v}</td><td>${o.r[0].toFixed(3)}</td><td>${o.r[1].toFixed(3)}</td><td>${o.r[2].toFixed(3)}</td><td>${o.m.toFixed(3)}</td></tr>`;h+='</tbody></table>';$('umapCorrelations').innerHTML=h}
+async function calcPCA(){
+  if(!rows.length)return alert('Charge d’abord un CSV.');
+  const source=analysisIndices();
+  if(source.length<3)return alert('Moins de 3 chirps retenus. Vérifie les harmoniques, le seuil de confiance et le lasso.');
+  const vars=selectedVars();if(vars.length<3)return alert('Sélectionne au moins 3 variables.');
+  if(!window.MLPCA)return setTimeout(calcPCA,300);
+  const btn=$('calcPCA'),stopBtn=$('stopPCA');cancelCalc.pca=false;btn.disabled=true;stopBtn.disabled=false;
+  try{
+    setProgress('pca',8,'Préparation des données…');await nextFrame();
+    if(cancelCalc.pca)throw new Error('__CANCELLED__');
+    const nrows=Math.min(source.length,Math.max(1,Number($('maxRowsPCA').value)||10000)),data=source.slice(0,nrows).map(i=>rows[i]),prep=prepareMatrix(data,vars);
+    setProgress('pca',30,'Matrice standardisée — calcul PCA…');await nextFrame();
+    if(cancelCalc.pca)throw new Error('__CANCELLED__');
+    const pca=new window.MLPCA(prep.X,{center:false,scale:false});
+    setProgress('pca',70,'Projection sur PC1 / PC2 / PC3…');await nextFrame();
+    if(cancelCalc.pca)throw new Error('__CANCELLED__');
+    const pred=pca.predict(prep.X,{nComponents:3}).to2DArray(),ev=pca.getExplainedVariance().slice(0,3);
+    projections.pca=pred.map((v,i)=>({x:v[0],y:v[1],z:v[2],row:data[i],displayIndex:source[i]+1,originalIndex:i}));pcaMeta={n:nrows,ev,vars};
+    setProgress('pca',90,'Calcul des loadings et rendu…');await nextFrame();
+    if(cancelCalc.pca)throw new Error('__CANCELLED__');
+    renderPcaLoadings(pca,vars);renderProjection('pca');
+    setProgress('pca',100,'PCA terminée.');
+  }catch(e){if(e.message==='__CANCELLED__')setProgress('pca',0,'PCA arrêtée par l’utilisateur.');else{setProgress('pca',0,'Erreur : '+e.message);console.error(e)}}finally{btn.disabled=false;stopBtn.disabled=true;cancelCalc.pca=false}
+}
+async function calcUMAP(){
+  if(!rows.length)return alert('Charge d’abord un CSV.');
+  const source=analysisIndices();
+  if(source.length<3)return alert('Moins de 3 chirps retenus. Vérifie les harmoniques, le seuil de confiance et le lasso.');
+  const vars=selectedVars();if(vars.length<3)return alert('Sélectionne au moins 3 variables.');
+  if(!window.UMAPClass||!window.MLPCA)return setTimeout(calcUMAP,300);
+  const btn=$('calcUMAP'),stopBtn=$('stopUMAP');cancelCalc.umap=false;btn.disabled=true;stopBtn.disabled=false;
+  try{
+    setProgress('umap',3,'Préparation des données…');await nextFrame();
+    if(cancelCalc.umap)throw new Error('__CANCELLED__');
+    const nrows=Math.min(source.length,Math.max(3,Number($('maxRowsUMAP').value)||5000)),data=source.slice(0,nrows).map(i=>rows[i]),prep=prepareMatrix(data,vars);
+    let X=prep.X,inputDesc=`${vars.length} variables standardisées`;
+    if($('pcaBeforeUmap').checked){
+      setProgress('umap',8,'Pré-réduction PCA → UMAP…');await nextFrame();
+      if(cancelCalc.umap)throw new Error('__CANCELLED__');
+      const npc=Math.min(Number($('pcaUmapComponents').value)||12,vars.length,nrows-1);
+      const pca=new window.MLPCA(X,{center:false,scale:false});X=pca.predict(X,{nComponents:npc}).to2DArray();inputDesc=`${npc} composantes PCA`;
+    }
+    const metric=metricFn($('umapMetric').value);
+    const nEpochs=nrows<=10000?500:200;
+    const umap=new window.UMAPClass({nComponents:3,nNeighbors:Math.max(2,Number($('umapNeighbors').value)||15),minDist:Math.max(0,Math.min(.99,Number($('umapMinDist').value)||.1)),distanceFn:metric,nEpochs});
+    setProgress('umap',10,'Construction des voisinages UMAP…',true);await nextFrame();
+    if(cancelCalc.umap)throw new Error('__CANCELLED__');
+    let lastPct=-1;
+    const emb=await umap.fitAsync(X,(epoch)=>{
+      const pct=Math.min(96,10+86*(epoch/nEpochs));
+      const ip=Math.floor(pct);
+      if(ip!==lastPct){lastPct=ip;setProgress('umap',pct,`Optimisation UMAP — epoch ${epoch}/${nEpochs} (${Math.round(100*epoch/nEpochs)} %)`)}
+      return !cancelCalc.umap;
+    });
+    if(cancelCalc.umap)throw new Error('__CANCELLED__');
+    setProgress('umap',97,'Analyse des corrélations et rendu…');await nextFrame();
+    if(cancelCalc.umap)throw new Error('__CANCELLED__');
+    projections.umap=emb.map((v,i)=>({x:v[0],y:v[1],z:v[2],row:data[i],displayIndex:source[i]+1,originalIndex:i}));umapMeta={n:nrows,vars,inputDesc};umapClusters=null;
+    renderUmapCorr(projections.umap,vars);renderProjection('umap');
+    setProgress('umap',100,'UMAP terminé.');
+  }catch(e){if(e.message==='__CANCELLED__')setProgress('umap',0,'UMAP arrêté par l’utilisateur.');else{setProgress('umap',0,'Erreur : '+e.message);console.error(e)}}finally{btn.disabled=false;stopBtn.disabled=true;cancelCalc.umap=false}
+}
+async function calcTSNE(){
+  if(!rows.length)return alert('Charge d’abord un CSV.');
+  const source=analysisIndices();
+  if(source.length<3)return alert('Moins de 3 chirps retenus. Vérifie les harmoniques, le seuil de confiance et le lasso.');
+  const vars=selectedVars();if(vars.length<3)return alert('Sélectionne au moins 3 variables.');
+  const btn=$('calcTSNE'),stopBtn=$('stopTSNE');cancelCalc.tsne=false;btn.disabled=true;stopBtn.disabled=false;
+  try{
+    setProgress('tsne',3,'Préparation des données…');await nextFrame();
+    if(cancelCalc.tsne)throw new Error('__CANCELLED__');
+    const nrows=Math.min(source.length,Math.max(3,Number($('maxRowsTSNE').value)||500)),data=source.slice(0,nrows).map(i=>rows[i]),prep=prepareMatrix(data,vars);
+    const perplexity=Math.max(5,Number($('tsnePerplexity').value)||30),nIter=500;
+    setProgress('tsne',6,'Démarrage du worker t-SNE…',true);await nextFrame();
+    if(cancelCalc.tsne)throw new Error('__CANCELLED__');
+    const workerCode=`
+      importScripts('https://cdn.jsdelivr.net/npm/tsne-js@1.0.3/build/tsne.min.js');
+      self.onmessage=function(ev){
+        const d=ev.data;
+        try{
+          const tsne=new TSNE({dim:3,perplexity:d.perplexity,earlyExaggeration:4,learningRate:100,nIter:d.nIter,metric:'euclidean'});
+          tsne.on('progressStatus',s=>self.postMessage({type:'status',status:s}));
+          tsne.on('progressIter',arr=>self.postMessage({type:'iter',iter:arr[0],error:arr[1],grad:arr[2]}));
+          tsne.init({data:d.X,type:'dense'});
+          tsne.run();
+          self.postMessage({type:'done',embedding:tsne.getOutputScaled()});
+        }catch(e){self.postMessage({type:'error',message:e&&e.message?e.message:String(e)})}
+      };`;
+    const blob=new Blob([workerCode],{type:'application/javascript'}),url=URL.createObjectURL(blob),worker=new Worker(url);
+    activeTSNEWorker=worker;activeTSNEWorkerUrl=url;
+    const emb=await new Promise((resolve,reject)=>{
+      let phase='Initialisation',settled=false;
+      const cancelTimer=setInterval(()=>{
+        if(cancelCalc.tsne&&!settled){settled=true;clearInterval(cancelTimer);reject(new Error('__CANCELLED__'))}
+      },100);
+      worker.onmessage=ev=>{
+        const m=ev.data;
+        if(m.type==='status'){
+          phase=m.status||phase;
+          if(/pairwise/i.test(phase))setProgress('tsne',8,'t-SNE — calcul des distances…',true);
+          else if(/joint/i.test(phase))setProgress('tsne',15,'t-SNE — probabilités conjointes…',true);
+          else setProgress('tsne',18,`t-SNE — ${phase}…`,true);
+        }else if(m.type==='iter'){
+          const pct=Math.max(20,Math.min(97,20+77*(m.iter/nIter)));
+          setProgress('tsne',pct,`Optimisation t-SNE — itération ${m.iter}/${nIter} (${Math.min(100,Math.round(100*m.iter/nIter))} %)`);
+        }else if(m.type==='done'){if(!settled){settled=true;clearInterval(cancelTimer);resolve(m.embedding)}}
+        else if(m.type==='error'){if(!settled){settled=true;clearInterval(cancelTimer);reject(new Error(m.message))}}
+      };
+      worker.onerror=e=>{if(!settled){settled=true;clearInterval(cancelTimer);reject(new Error(e.message||'Erreur worker t-SNE'))}};
+      worker.postMessage({X:prep.X,perplexity,nIter});
+    });
+    worker.terminate();URL.revokeObjectURL(url);activeTSNEWorker=null;activeTSNEWorkerUrl=null;
+    setProgress('tsne',98,'Rendu du graphe…');await nextFrame();
+    if(cancelCalc.tsne)throw new Error('__CANCELLED__');
+    projections.tsne=emb.map((v,i)=>({x:v[0],y:v[1],z:v[2],row:data[i],displayIndex:source[i]+1,originalIndex:i}));tsneMeta={n:nrows,vars};renderProjection('tsne');
+    setProgress('tsne',100,'t-SNE terminé.');
+  }catch(e){if(e.message==='__CANCELLED__')setProgress('tsne',0,'t-SNE arrêté par l’utilisateur.');else{setProgress('tsne',0,'Erreur : '+e.message);console.error(e)}}finally{btn.disabled=false;stopBtn.disabled=true;cancelCalc.tsne=false;if(activeTSNEWorker){activeTSNEWorker.terminate();activeTSNEWorker=null}if(activeTSNEWorkerUrl){URL.revokeObjectURL(activeTSNEWorkerUrl);activeTSNEWorkerUrl=null}}
+}
+function renderUMAP2D(){if(!projections.umap)return;const F=filteredCoords(projections.umap),coords=F.coords,color=$('colorUMAP').value,robust=$('robustUMAP').checked;let marker={size:6,opacity:.8};if(color==='__cluster__'&&umapClusters){marker.color=coords.map(o=>umapClusters[o.originalIndex]??-1);marker.colorscale='Turbo';marker.showscale=true}else if(numericCols.includes(color)){const cv=coords.map(o=>n(o.row[color]));marker.color=cv;marker.colorscale='Viridis';marker.showscale=true;if(robust){const lo=quantile(cv,.02),hi=quantile(cv,.98);if(lo!==null&&hi!==null&&lo<hi){marker.cmin=lo;marker.cmax=hi}}}const trace={type:'scattergl',mode:'markers',x:coords.map(o=>o.x),y:coords.map(o=>o.y),customdata:coords.map(o=>o.originalIndex),text:coords.map(o=>o.row.filename||o.row.wav||`chirp ${o.displayIndex}`),hovertemplate:'%{text}<br>UMAP1=%{x:.3f}<br>UMAP2=%{y:.3f}<extra></extra>',marker};drawProjection('umap2dPlot',[trace],{dragmode:'lasso',xaxis:{title:'UMAP1'},yaxis:{title:'UMAP2'},margin:{l:55,r:20,t:20,b:50}},{responsive:true,displaylogo:false});const el=$('umap2dPlot');el.removeAllListeners?.('plotly_selected');el.on('plotly_selected',ev=>handleSelection(ev,coords))}
+function handleSelection(ev,coords){if(!ev||!ev.points||!ev.points.length){$('selectionSummary').innerHTML='<span class="muted">Aucune sélection.</span>';return}const idx=new Set(ev.points.map(p=>p.customdata)),sel=projections.umap.filter(o=>idx.has(o.originalIndex)),rest=projections.umap.filter(o=>!idx.has(o.originalIndex));const vars=selectedVars();const rowsStats=[];for(const v of vars){const a=sel.map(o=>n(o.row[v])).filter(Number.isFinite),b=rest.map(o=>n(o.row[v])).filter(Number.isFinite);if(a.length<2||b.length<2)continue;const ma=median(a),mb=median(b);const pooled=quantile([...a,...b],.75)-quantile([...a,...b],.25);const effect=(ma-mb)/(Math.abs(pooled)||1);rowsStats.push({v,ma,mb,e:effect,ae:Math.abs(effect)})}rowsStats.sort((a,b)=>b.ae-a.ae);let h=`<div class="metric">${sel.length} chirps sélectionnés sur ${projections.umap.length}</div><div class="small">Classement par différence de médiane normalisée par l'IQR global. Grande valeur absolue = variable qui distingue fortement le groupe.</div><div class="selectionTable"><table><thead><tr><th>Variable</th><th>Médiane sélection</th><th>Médiane reste</th><th>Δ / IQR</th></tr></thead><tbody>`;for(const o of rowsStats.slice(0,25))h+=`<tr><td>${o.v}</td><td>${o.ma.toPrecision(5)}</td><td>${o.mb.toPrecision(5)}</td><td>${o.e.toFixed(3)}</td></tr>`;h+='</tbody></table></div>';$('selectionSummary').innerHTML=h}
+function dbscan(points,eps,minPts){const labels=new Array(points.length).fill(undefined);let cluster=0;const dist=(a,b)=>{const dx=a.x-b.x,dy=a.y-b.y,dz=a.z-b.z;return Math.sqrt(dx*dx+dy*dy+dz*dz)};const region=i=>{const out=[];for(let j=0;j<points.length;j++)if(dist(points[i],points[j])<=eps)out.push(j);return out};for(let i=0;i<points.length;i++){if(labels[i]!==undefined)continue;const nei=region(i);if(nei.length<minPts){labels[i]=-1;continue}labels[i]=cluster;const seeds=[...nei];for(let s=0;s<seeds.length;s++){const j=seeds[s];if(labels[j]===-1)labels[j]=cluster;if(labels[j]!==undefined)continue;labels[j]=cluster;const nei2=region(j);if(nei2.length>=minPts)for(const q of nei2)if(!seeds.includes(q))seeds.push(q)}cluster++}return labels}
+async function runDBSCAN(){if(!projections.umap)return alert('Calcule UMAP d’abord.');$('clusterInfo').textContent='Clustering en cours…';await new Promise(r=>setTimeout(r,20));if(!projections.umap)return;const labels=dbscan(projections.umap,Number($('dbscanEps').value)||.35,Number($('dbscanMinPts').value)||10);umapClusters=labels;const k=new Set(labels.filter(x=>x>=0)).size,noise=labels.filter(x=>x===-1).length;$('clusterInfo').textContent=`${k} clusters — ${noise} points bruit`;$('colorUMAP').value='__cluster__';renderProjection('umap')}
+
+function fillRawSelect(id,options,selected,addNone=false){
+  const sel=$(id);sel.innerHTML='';
+  if(addNone){const o=document.createElement('option');o.value='__none__';o.textContent='(aucune)';sel.appendChild(o)}
+  options.forEach(c=>{const o=document.createElement('option');o.value=c;o.textContent=c==='species'?'Espèce':c;if(c===selected)o.selected=true;sel.appendChild(o)});
+}
+function rawSizes(col,items){
+  if(!col||col==='__none__')return items.map(()=>5);
+  const vals=items.map(r=>n(r[col])),good=vals.filter(v=>v!==null);
+  if(!good.length)return items.map(()=>5);
+  const mn=Math.min(...good),mx=Math.max(...good);if(mx===mn)return items.map(()=>7);
+  return vals.map(v=>v===null?4:4+10*(v-mn)/(mx-mn));
+}
+function rawMeanStd(vals){const m=vals.reduce((a,b)=>a+b,0)/vals.length;let ss=0;for(const v of vals)ss+=(v-m)*(v-m);return {m,sd:Math.sqrt(ss/Math.max(1,vals.length-1))||1}}
+function rawIsolation(valid,x,y,z,k){
+  if(valid.length<3)return valid.map(()=>0);
+  const xs=valid.map(o=>n(o.r[x])),ys=valid.map(o=>n(o.r[y])),zs=valid.map(o=>n(o.r[z]));
+  const sx=rawMeanStd(xs),sy=rawMeanStd(ys),sz=rawMeanStd(zs);
+  const pts=valid.map((o,i)=>[(xs[i]-sx.m)/sx.sd,(ys[i]-sy.m)/sy.sd,(zs[i]-sz.m)/sz.sd]);
+  const kk=Math.max(1,Math.min(k,pts.length-1)),scores=new Array(pts.length);
+  for(let i=0;i<pts.length;i++){
+    const near=[],a=pts[i];
+    for(let j=0;j<pts.length;j++)if(i!==j){const b=pts[j],dx=a[0]-b[0],dy=a[1]-b[1],dz=a[2]-b[2],d2=dx*dx+dy*dy+dz*dz;if(near.length<kk){near.push(d2);near.sort((u,v)=>v-u)}else if(d2<near[0]){near[0]=d2;near.sort((u,v)=>v-u)}}
+    scores[i]=near.reduce((s,d2)=>s+Math.sqrt(d2),0)/near.length;
+  }
+  return scores;
+}
+function renderRaw3D(){
+  if(!rows.length||!$('rawX').value)return;
+  const x=$('rawX').value,y=$('rawY').value,z=$('rawZ').value,c=$('rawColor').value,s=$('rawSize').value;
+  const items=filteredIndices.map(i=>rows[i]),sz=rawSizes(s,items);
+  let valid=items.map((r,i)=>({r,i})).filter(o=>n(o.r[x])!==null&&n(o.r[y])!==null&&n(o.r[z])!==null);
+  let scoreMap=new Map(),removed=0;
+  if($('rawOutlierEnabled').checked&&valid.length>=10){
+    const k=Math.max(2,Math.min(30,Number($('rawK').value)||5)),pct=Math.max(0,Math.min(20,Number($('rawOutlierPct').value)||0)),scores=rawIsolation(valid,x,y,z,k);
+    const nr=Math.min(valid.length-1,Math.round(valid.length*pct/100)),rank=scores.map((score,idx)=>({score,idx})).sort((a,b)=>b.score-a.score),rm=new Set(rank.slice(0,nr).map(e=>e.idx));
+    const kept=[];valid.forEach((o,idx)=>{scoreMap.set(o.i,scores[idx]);if(!rm.has(idx))kept.push(o)});valid=kept;removed=nr;
+  }
+  $('rawStats').textContent=`${filteredIndices.length.toLocaleString('fr-FR')} lignes retenues — ${valid.length.toLocaleString('fr-FR')} points affichés${removed?` — ${removed} masqués`:''}`;
+  const hover=o=>[`chirp: ${filteredIndices[o.i]+1}`,o.r[csvOrigin],o.r.confidence_score?`Confiance: ${o.r.confidence_score}/100`:"",(o.r.filename||o.r.wav)?`WAV: ${o.r.filename||o.r.wav}`:'',`${x}: ${o.r[x]}`,`${y}: ${o.r[y]}`,`${z}: ${o.r[z]}`,c!=='__none__'?`${c}: ${o.r[c]}`:'',s!=='__none__'?`${s}: ${o.r[s]}`:'',scoreMap.has(o.i)?`score_isolement: ${scoreMap.get(o.i).toFixed(3)}`:''].filter(Boolean).join('<br>');
+  let traces=[];
+  if(c!=='__none__'&&numericCols.includes(c)){
+    traces=[{type:'scatter3d',mode:'markers',x:valid.map(o=>n(o.r[x])),y:valid.map(o=>n(o.r[y])),z:valid.map(o=>n(o.r[z])),text:valid.map(hover),hovertemplate:'%{text}<extra></extra>',marker:{size:valid.map(o=>sz[o.i]),color:valid.map(o=>n(o.r[c])),colorscale:'Viridis',showscale:true,opacity:.85,colorbar:{title:c}}}];
+  }else if(c!=='__none__'){
+    const groups=c==='species'?speciesGroups(valid,o=>o.r):groupByCategory(valid,o=>String(o.r[c]??'(vide)'));traces=groups.map(([k,a])=>({type:'scatter3d',mode:'markers',name:c==='species'?speciesName(k):k,x:a.map(o=>n(o.r[x])),y:a.map(o=>n(o.r[y])),z:a.map(o=>n(o.r[z])),text:a.map(hover),hovertemplate:'%{text}<extra></extra>',marker:{size:a.map(o=>sz[o.i]),opacity:.85,color:c==='species'?speciesColor(k):undefined}}));
+  }else{
+    traces=[{type:'scatter3d',mode:'markers',x:valid.map(o=>n(o.r[x])),y:valid.map(o=>n(o.r[y])),z:valid.map(o=>n(o.r[z])),text:valid.map(hover),hovertemplate:'%{text}<extra></extra>',marker:{size:valid.map(o=>sz[o.i]),opacity:.85}}];
+  }
+  Plotly.react('rawPlot',traces,{title:`${x} × ${y} × ${z}`,scene:{xaxis:{title:x},yaxis:{title:y},zaxis:{title:z}},margin:{l:0,r:0,t:45,b:0},legend:{orientation:'h'}},{responsive:true});
+}
+function initRaw3D(){
+  const xd=numericCols.includes('Frequency_max_amplitude')?'Frequency_max_amplitude':numericCols[0];
+  const yd=numericCols.includes('Characteristic_frequency')?'Characteristic_frequency':numericCols[Math.min(1,numericCols.length-1)];
+  const zd=numericCols.includes('Duration')?'Duration':numericCols[Math.min(2,numericCols.length-1)];
+  fillRawSelect('rawX',numericCols,xd);fillRawSelect('rawY',numericCols,yd);fillRawSelect('rawZ',numericCols,zd);
+  fillRawSelect('rawColor',[...numericCols,...categoricalCols],numericCols.includes('Characteristic_frequency')?'Characteristic_frequency':'__none__',true);
+  fillRawSelect('rawSize',numericCols,'__none__',true);renderRaw3D();
+}
+['rawX','rawY','rawZ','rawColor','rawSize','rawOutlierEnabled','rawK'].forEach(id=>$(id).addEventListener('change',renderRaw3D));
+$('rawOutlierPct').addEventListener('input',()=>{$('rawOutlierPctValue').textContent=`${Number($('rawOutlierPct').value).toFixed(1)} %`});
+$('rawOutlierPct').addEventListener('change',renderRaw3D);
+
+const csvOrigin=Symbol('csvOrigin');
+async function readCsvBatch(inputs){
+  const data=[],columns=new Set();
+  for(const [index,input] of inputs.entries()){
+    const name=input.name||'CSV exporté';
+    $('status').textContent=`Lecture ${index+1}/${inputs.length} — ${name}…`;
+    try{
+      const text=typeof input==='string'?input:await input.text();
+      const result=await new Promise((resolve,reject)=>{
+        Papa.parse(text,{header:true,skipEmptyLines:'greedy',worker:true,complete:resolve,error:reject});
+      });
+      if(!result.data.length)throw new Error('Aucun chirp dans le fichier.');
+      if(result.errors.length)throw new Error(result.errors[0].message);
+      for(const field of result.meta.fields)columns.add(field);
+      for(const row of result.data){
+        if(inputs.length>1)row[csvOrigin]=`CSV ${index+1} · ${name}`;
+        data.push(row);
+      }
+    }catch(error){
+      throw new Error(`${name} — ${error.message}`);
+    }
+  }
+  return {data,columns};
+}
+async function loadCsv(inputs){
+  if(!window.Papa || !window.Plotly){
+    $('status').textContent='Impossible de charger les bibliothèques de visualisation. Vérifiez la connexion Internet puis rechargez la page.';
+    return;
+  }
+  $('fileInput').disabled=true;
+  let batch;
+  try{
+    batch=await readCsvBatch(inputs);
+  }catch(error){
+    $('status').textContent=`Import annulé. ${error.message} Les données précédentes sont conservées.`;
+    return;
+  }finally{
+    $('fileInput').disabled=false;
+  }
+  rows=batch.data;
+  detect(rows,batch.columns);
+  analysisSelection=null;
+  resetPendingSelection();
+  invalidateAnalysesAfterFilterChange();
+  initFilters();
+  buildVariableList();
+  initRaw3D();
+  fillColorSelects();
+  fillAnalysisFilterSelects();
+  renderAnalysisFilter2D();
+  $('status').textContent=`${inputs.length} CSV · ${rows.length.toLocaleString('fr-FR')} lignes chargées — ${numericCols.length} colonnes numériques détectées.`;
+  if(rows.length&&$('confidenceFilter').hidden)$('status').textContent+=' Seuil de confiance indisponible (colonne confidence_score absente).';
+  if(rows.length&&$('harmonicFilter').hidden)$('status').textContent+=' Filtre harmonique indisponible (colonne harmonic_order absente).';
+  $('pcaInfo').textContent='Non calculée.';
+  $('umapInfo').textContent='Non calculé.';
+  $('tsneInfo').textContent='Non calculé.';
+}
+$('fileInput').addEventListener('change',event=>{
+  const files=Array.from(event.target.files);
+  event.target.value='';
+  if(files.length)loadCsv(files);
+});
+const embeddedCsv=$('embeddedChirpCsv').textContent.trim();
+if(embeddedCsv && embeddedCsv[0]!=='<'){
+  try{
+    const bytes=Uint8Array.from(atob(embeddedCsv),char=>char.charCodeAt(0));
+    loadCsv([new TextDecoder().decode(bytes)]);
+  }catch(error){
+    $('status').textContent='Erreur de lecture du CSV exporté: '+error.message;
+  }
+}
+$('calcPCA').addEventListener('click',calcPCA);$('calcUMAP').addEventListener('click',calcUMAP);$('calcTSNE').addEventListener('click',calcTSNE);$('runDBSCAN').addEventListener('click',runDBSCAN);
+['analysisFilterX','analysisFilterY','analysisFilterColor'].forEach(id=>$(id).addEventListener('change',()=>{resetPendingSelection();renderAnalysisFilter2D()}));
+$('applyAnalysisSelection').addEventListener('click',()=>applyPendingAnalysisSelection(false));
+$('invertAnalysisSelection').addEventListener('click',()=>applyPendingAnalysisSelection(true));
+$('clearAnalysisSelection').addEventListener('click',clearAnalysisSelection);
+$('stopPCA').addEventListener('click',()=>{cancelCalc.pca=true;setProgress('pca',0,'Arrêt PCA demandé…',true)});
+$('stopUMAP').addEventListener('click',()=>{cancelCalc.umap=true;setProgress('umap',0,'Arrêt UMAP demandé…',true)});
+$('stopTSNE').addEventListener('click',()=>{cancelCalc.tsne=true;if(activeTSNEWorker){activeTSNEWorker.terminate();activeTSNEWorker=null}if(activeTSNEWorkerUrl){URL.revokeObjectURL(activeTSNEWorkerUrl);activeTSNEWorkerUrl=null}setProgress('tsne',0,'t-SNE arrêté par l’utilisateur.');$('calcTSNE').disabled=false;$('stopTSNE').disabled=true});
+for(const [id,k] of [['colorPCA','pca'],['colorUMAP','umap'],['colorTSNE','tsne'],['robustPCA','pca'],['robustUMAP','umap'],['robustTSNE','tsne']])$(id).addEventListener('change',()=>renderProjection(k));
+$('outlierEnabled').addEventListener('change',()=>{for(const k of ['pca','umap','tsne'])renderProjection(k)});$('kNeighbors').addEventListener('change',()=>{for(const k of ['pca','umap','tsne'])renderProjection(k)});$('outlierPercent').addEventListener('input',()=>{$('outlierPercentValue').textContent=Number($('outlierPercent').value).toFixed(1)+' %'});$('outlierPercent').addEventListener('change',()=>{for(const k of ['pca','umap','tsne'])renderProjection(k)});
+</script>
+</body></html>
